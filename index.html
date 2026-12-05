@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>Label</title>
+<style>
+  :root { --ink:#111; --line:#ddd; --soft:#f4f4f4; --mut:#777; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; background:#fff; color:var(--ink);
+    font: 16px/1.35 -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: 18px 16px 40px; }
+  header { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:16px; }
+  h1 { font-size: 22px; margin:0; letter-spacing:-.02em; }
+  button, select, input, textarea { font: inherit; color: inherit; }
+  button { cursor:pointer; border:2px solid var(--ink); background:#fff; border-radius:12px; padding:10px 14px; font-weight:600; }
+  button:disabled { opacity:.35; cursor:default; }
+  .conn { display:flex; align-items:center; gap:8px; }
+  .dot { width:10px; height:10px; border-radius:50%; background:#c9c9c9; flex:none; }
+  .on .dot { background:#1a1; }
+  .conn small { color:var(--mut); }
+
+  .stage { background:var(--soft); border-radius:18px; padding:26px 14px; display:flex; justify-content:center; margin-bottom:14px; }
+  .label { background:#fff; border-radius:10px; box-shadow:0 1px 0 #0001, 0 4px 14px #0001; padding:6px 0; display:flex; justify-content:center; max-width:100%; }
+  #pv { display:block; image-rendering: pixelated; image-rendering: crisp-edges; max-width:100%; height:auto; }
+
+  textarea { width:100%; min-height:84px; resize:vertical; border:2px solid var(--line); border-radius:14px; padding:12px 14px; font-size:20px; outline:none; }
+  textarea:focus { border-color:var(--ink); }
+
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin:12px 0; }
+  .chip { border:2px solid var(--line); border-radius:999px; padding:7px 13px; font-weight:600; background:#fff; }
+  .chip.sel { border-color:var(--ink); background:var(--ink); color:#fff; }
+  .chip.x { padding:7px 11px; }
+
+  .print { width:100%; font-size:22px; padding:16px; background:var(--ink); color:#fff; border-radius:16px; margin-top:6px; }
+  .copies { display:flex; align-items:center; justify-content:center; gap:14px; margin-top:12px; }
+  .copies button { width:44px; height:44px; padding:0; border-radius:50%; font-size:22px; line-height:1; }
+  .copies span { min-width:70px; text-align:center; font-weight:600; }
+
+  #msg { min-height:22px; text-align:center; margin-top:12px; color:var(--mut); }
+  #msg.bad { color:#c00; }
+
+  details { margin-top:22px; border-top:1px solid var(--line); padding-top:12px; }
+  summary { cursor:pointer; color:var(--mut); font-weight:600; }
+  .set { display:grid; grid-template-columns: 110px 1fr; gap:12px 10px; align-items:center; margin-top:14px; }
+  .set label { color:var(--mut); }
+  .set select, .set input[type=range] { width:100%; }
+  select { border:2px solid var(--line); border-radius:10px; padding:7px 9px; background:#fff; }
+  .recent { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  .recent button { border:1px solid var(--line); border-radius:10px; padding:6px 10px; font-weight:500; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .hint { color:var(--mut); font-size:14px; margin-top:12px; }
+  .hide { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Label</h1>
+    <div class="conn" id="conn">
+      <span class="dot"></span>
+      <button id="btnConnect">Connect</button>
+    </div>
+  </header>
+
+  <div class="stage"><div class="label"><canvas id="pv"></canvas></div></div>
+
+  <textarea id="text" placeholder="Type here" spellcheck="false">Hello</textarea>
+
+  <div class="row" id="fonts"></div>
+
+  <div class="row">
+    <button class="chip" id="btnPic">+ Picture</button>
+    <button class="chip x hide" id="btnPicX" title="Remove picture">✕ Picture</button>
+    <button class="chip" id="btnFrame">Frame</button>
+    <button class="chip" id="btnInvert">Invert</button>
+    <input type="file" id="file" accept="image/*" class="hide">
+  </div>
+
+  <button class="print" id="btnPrint">Print</button>
+  <div class="copies">
+    <button id="cMinus" aria-label="Fewer">−</button>
+    <span id="cNum">1 copy</span>
+    <button id="cPlus" aria-label="More">+</button>
+  </div>
+  <div id="msg"></div>
+
+  <div class="recent" id="recent"></div>
+
+  <details>
+    <summary>Settings</summary>
+    <div class="set">
+      <label for="size">Label</label>
+      <select id="size"></select>
+      <label for="dens">Darkness</label>
+      <input type="range" id="dens" min="1" max="15" step="1">
+      <label for="flip">Direction</label>
+      <select id="flip"><option value="0">Normal</option><option value="1">Upside down</option></select>
+      <label>Printer</label>
+      <div id="info" style="color:var(--mut)">Not connected</div>
+    </div>
+    <div class="hint">
+      Close the Nelko app first: the printer takes one connection at a time.
+      <span id="serialHint" class="hide"><br><a href="#" id="btnSerial">Connect through a COM port instead</a> (if Bluetooth can't find it).</span>
+    </div>
+  </details>
+</main>
+
+<script>
+"use strict";
+// ---------- printer facts (Nelko P21, from merlinschumacher/nelko-p21-print) ----------
+const DPI = 203, HEAD = 96;                     // 12 mm print head = 96 dots
+const SVC = 0xff00, TX = 0xff02, RX = 0xff01;   // BLE: write commands to ff02, answers arrive on ff01
+const SPP = "00001101-0000-1000-8000-00805f9b34fb";
+const SIZES = [[14,40],[14,30],[14,50],[14,75],[15,30],[15,50],[12,40]];
+const STATUS = {0x01:"Close the lid",0x02:"Printer is feeding",0x03:"Label error",0x04:"Out of labels",
+  0x10:"Printer paused",0x20:"Printer busy",0x24:"Out of labels",0x30:"Battery low",0x80:"Printer too hot",0x90:"No power"};
+const FONTS = [
+  ["Bold",   '800 {s}px -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif'],
+  ["Plain",  '500 {s}px -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif'],
+  ["Serif",  '700 {s}px Georgia, "Times New Roman", serif'],
+  ["Mono",   '700 {s}px "SF Mono", Consolas, Menlo, monospace'],
+  ["Hand",   '700 {s}px "Segoe Print", "Bradley Hand", "Comic Sans MS", cursive'],
+];
+
+// ---------- state ----------
+const KEY = "nelkolabel.";
+const load = (k, d) => { try { const v = localStorage.getItem(KEY+k); return v == null ? d : JSON.parse(v); } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem(KEY+k, JSON.stringify(v)); } catch {} };
+const S = {
+  text: load("text", "Hello"), font: load("font", 0), frame: load("frame", false), invert: load("invert", false),
+  size: load("size", "14x40"), dens: load("dens", 12), flip: load("flip", 0), copies: 1,
+  recent: load("recent", []), pic: null,
+};
+const $ = id => document.getElementById(id);
+
+// ---------- render ----------
+function dims() {
+  const [w, l] = S.size.split("x").map(Number);
+  return { wmm: w, lmm: l, L: Math.round(l / 25.4 * DPI) };
+}
+let BIN = null, BW = 0;  // landscape bitmap: BW x HEAD, 1 = black
+
+function render() {
+  const { L } = dims();
+  const W = L, H = HEAD, pad = Math.round(1.5 / 25.4 * DPI);   // keep ~1.5 mm off each end
+  const bin = new Uint8Array(W * H);
+  const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+  const g = cv.getContext("2d", { willReadFrequently: true });
+
+  let tx0 = pad, tx1 = W - pad;
+  const lines = S.text.replace(/\s+$/,"").split("\n");
+  const hasText = lines.some(s => s.trim());
+
+  // picture: grayscale, contrast, Floyd–Steinberg dither
+  if (S.pic) {
+    const ih = H - 8, iw = Math.min(Math.round(S.pic.width * ih / S.pic.height), hasText ? Math.round(W*0.45) : W - 2*pad);
+    const sc = Math.min(iw / S.pic.width, ih / S.pic.height);
+    const dw = Math.max(1, Math.round(S.pic.width * sc)), dh = Math.max(1, Math.round(S.pic.height * sc));
+    const x0 = hasText ? pad : Math.round((W - dw) / 2), y0 = Math.round((H - dh) / 2);
+    g.fillStyle = "#fff"; g.fillRect(0,0,W,H);
+    g.drawImage(S.pic, x0, y0, dw, dh);
+    const d = g.getImageData(x0, y0, dw, dh).data;
+    const f = new Float32Array(dw * dh);
+    let lo = 255, hi = 0;
+    for (let i = 0; i < f.length; i++) {
+      const a = d[i*4+3] / 255;
+      const v = (0.299*d[i*4] + 0.587*d[i*4+1] + 0.114*d[i*4+2]) * a + 255 * (1 - a);
+      f[i] = v; if (v < lo) lo = v; if (v > hi) hi = v;
+    }
+    const span = Math.max(1, hi - lo);
+    for (let i = 0; i < f.length; i++) { let v = (f[i] - lo) / span * 255; f[i] = Math.min(255, Math.max(0, (v - 128) * 1.4 + 128 + 10)); }
+    for (let y = 0; y < dh; y++) for (let x = 0; x < dw; x++) {
+      const i = y*dw + x, o = f[i], n = o < 128 ? 0 : 255, e = o - n;
+      if (!n) bin[(y0+y)*W + x0 + x] = 1;
+      if (x+1 < dw) f[i+1] += e*7/16;
+      if (y+1 < dh) { if (x > 0) f[i+dw-1] += e*3/16; f[i+dw] += e*5/16; if (x+1 < dw) f[i+dw+1] += e/16; }
+    }
+    if (hasText) tx0 = x0 + dw + 8;
+  }
+
+  // text: largest size that fits, then threshold
+  g.fillStyle = "#fff"; g.fillRect(0,0,W,H);
+  g.fillStyle = "#000"; g.textBaseline = "alphabetic"; g.textAlign = "center";
+  if (hasText) {
+    const tpl = FONTS[S.font][1], availW = tx1 - tx0, availH = H - (S.frame ? 14 : 6);
+    let lo = 6, hi = 200;
+    const fits = s => {
+      g.font = tpl.replace("{s}", s);
+      const lh = s * 1.08;
+      if (lh * lines.length > availH) return false;
+      return lines.every(t => g.measureText(t).width <= availW);
+    };
+    while (hi - lo > 0.5) { const m = (lo + hi) / 2; if (fits(m)) lo = m; else hi = m; }
+    const s = lo; g.font = tpl.replace("{s}", s);
+    const lh = s * 1.08, m = g.measureText("Hg"), asc = m.actualBoundingBoxAscent || s*0.75, desc = m.actualBoundingBoxDescent || s*0.2;
+    const block = lh * (lines.length - 1) + asc + desc;
+    let y = (H - block) / 2 + asc;
+    const cx = (tx0 + tx1) / 2;
+    for (const t of lines) { g.fillText(t, cx, y); y += lh; }
+  }
+  if (S.frame) { g.lineWidth = 3; g.strokeStyle = "#000"; g.beginPath(); g.roundRect(pad/2+1.5, 2.5, W - pad - 3, H - 5, 8); g.stroke(); }
+  const d = g.getImageData(0, 0, W, H).data;
+  for (let i = 0; i < W*H; i++) if (d[i*4] < 140) bin[i] = 1;
+  if (S.invert) for (let i = 0; i < W*H; i++) bin[i] ^= 1;
+
+  BIN = bin; BW = W;
+  draw();
+}
+
+function draw() {
+  const W = BW, H = HEAD, pv = $("pv");
+  pv.width = W; pv.height = H;
+  const g = pv.getContext("2d"), im = g.createImageData(W, H);
+  for (let i = 0; i < W*H; i++) { const v = BIN[i] ? 17 : 255; im.data[i*4]=im.data[i*4+1]=im.data[i*4+2]=v; im.data[i*4+3]=255; }
+  g.putImageData(im, 0, 0);
+  const scale = Math.min(3, Math.floor((Math.min(document.body.clientWidth, 560) - 60) / W * 10) / 10) || 1;
+  pv.style.width = Math.round(W * scale) + "px";
+}
+
+// printer bitmap: 96 dots across the head, L rows; MSB first; bit 1 = white, 0 = black
+function bitmapBytes() {
+  const W = BW, L = BW, out = new Uint8Array(12 * L).fill(0xff);
+  for (let py = 0; py < L; py++) for (let px = 0; px < HEAD; px++) {
+    let x = py, y = HEAD - 1 - px;                      // rotate the landscape label clockwise
+    if (S.flip) { x = W - 1 - x; y = HEAD - 1 - y; }
+    if (BIN[y*W + x]) out[py*12 + (px >> 3)] &= ~(0x80 >> (px & 7));
+  }
+  return out;
+}
+
+function job() {
+  const { wmm, lmm, L } = dims();
+  const enc = new TextEncoder();
+  const head = enc.encode(`\r\nSIZE ${wmm} mm,${lmm} mm\r\nGAP ${S.gap || 5} mm,0 mm\r\nDIRECTION 1,1\r\nDENSITY ${S.dens}\r\nCLS\r\nBITMAP 0,0,12,${L},1,`);
+  const body = bitmapBytes(), tail = enc.encode(`\r\nPRINT ${S.copies}\r\n`);
+  const all = new Uint8Array(head.length + body.length + tail.length);
+  all.set(head, 0); all.set(body, head.length); all.set(tail, head.length + body.length);
+  return all;
+}
+
+// ---------- connection (BLE first, COM port fallback) ----------
+let link = null;            // { write(bytes), close(), name }
+let rxBuf = [], rxWake = null;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function onRx(bytes) { for (const b of bytes) rxBuf.push(b); if (rxWake) rxWake(); }
+
+async function ask(cmd, n, ms = 1500) {   // send a query, wait for n bytes (or until a CRLF if n is 0)
+  rxBuf = [];
+  await link.write(typeof cmd === "string" ? new TextEncoder().encode(cmd) : cmd);
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (n && rxBuf.length >= n) break;
+    if (!n && rxBuf.length >= 2 && rxBuf[rxBuf.length-2] === 13 && rxBuf[rxBuf.length-1] === 10) break;
+    await new Promise(r => { rxWake = r; setTimeout(r, 60); }); rxWake = null;
+  }
+  return Uint8Array.from(rxBuf);
+}
+
+async function connectBLE() {
+  const dev = await navigator.bluetooth.requestDevice({
+    filters: [{ namePrefix: "P2" }, { namePrefix: "Nelko" }, { services: [SVC] }],
+    optionalServices: [SVC],
+  });
+  const srv = await dev.gatt.connect();
+  const svc = await srv.getPrimaryService(SVC);
+  const tx = await svc.getCharacteristic(TX);
+  try {
+    const rx = await svc.getCharacteristic(RX);
+    rx.addEventListener("characteristicvaluechanged", e => onRx(new Uint8Array(e.target.value.buffer)));
+    await rx.startNotifications();
+  } catch (e) { console.warn("no notify", e); }
+  dev.addEventListener("gattserverdisconnected", () => setLink(null));
+  const wr = tx.writeValueWithoutResponse ? v => tx.writeValueWithoutResponse(v) : v => tx.writeValue(v);
+  setLink({
+    name: dev.name || "Printer",
+    close: () => dev.gatt.disconnect(),
+    async write(bytes, progress) {
+      for (let i = 0; i < bytes.length; i += 20) {   // printer's BLE MTU is 23 -> 20-byte writes
+        await wr(bytes.slice(i, i + 20));
+        await sleep(12);
+        if (progress && (i % 400 === 0)) progress(i / bytes.length);
+      }
+    },
+  });
+}
+
+async function connectSerial() {
+  const port = await navigator.serial.requestPort({ allowedBluetoothServiceClassIds: [SPP] });
+  await port.open({ baudRate: 115200 });
+  const writer = port.writable.getWriter();
+  let reading = true, reader = null;
+  (async () => {
+    while (reading && port.readable) {
+      reader = port.readable.getReader();
+      try { for (;;) { const { value, done } = await reader.read(); if (done) break; if (value) onRx(value); } }
+      catch {} finally { reader.releaseLock(); }
+    }
+  })();
+  await sleep(500);
+  setLink({
+    name: "Printer (COM)",
+    async close() { reading = false; try { await reader?.cancel(); } catch {} writer.releaseLock(); await port.close(); },
+    async write(bytes, progress) {
+      for (let i = 0; i < bytes.length; i += 512) { await writer.write(bytes.slice(i, i + 512)); if (progress) progress(i / bytes.length); }
+    },
+  });
+}
+
+function setLink(l) {
+  link = l;
+  $("conn").classList.toggle("on", !!l);
+  $("btnConnect").textContent = l ? "Disconnect" : "Connect";
+  $("info").textContent = l ? l.name : "Not connected";
+  if (l) hello(); else msg("");
+}
+
+async function hello() {   // read the loaded labels and the battery
+  try {
+    const lab = await ask("\x1b!o\r\n", 16);
+    if (lab.length >= 16) {
+      const w = lab[13], l = lab[11], fmt = lab[3] >> 4;
+      if (w >= 8 && w <= 25 && l >= 10 && l <= 120) {
+        const key = `${w}x${l}`;
+        if (!SIZES.some(([a,b]) => `${a}x${b}` === key)) addSize(w, l);
+        S.size = key; save("size", key); $("size").value = key;
+        S.gap = (fmt >= 2 && lab[8]) ? lab[8] : 5;
+        render();
+      }
+    }
+    const bat = await ask("BATTERY?\r\n", 12);
+    let info = link.name;
+    const i = indexOfStr(bat, "BATTERY ");
+    if (i >= 0 && bat.length >= i + 10) {
+      const b = bat[i+8], pct = ((b >> 4) & 15) * 10 + (b & 15);
+      info += bat[i+9] ? " · charging" : ` · battery ${pct}%`;
+    }
+    info += ` · ${S.size.replace("x"," × ")} mm labels`;
+    $("info").textContent = info;
+    msg("Connected");
+  } catch (e) { console.warn(e); msg("Connected"); }
+}
+function indexOfStr(arr, s) {
+  outer: for (let i = 0; i + s.length <= arr.length; i++) { for (let j = 0; j < s.length; j++) if (arr[i+j] !== s.charCodeAt(j)) continue outer; return i; }
+  return -1;
+}
+
+// ---------- print ----------
+let busy = false;
+async function doPrint() {
+  if (busy) return;
+  if (!link) { await connect(); if (!link) return; }
+  busy = true; $("btnPrint").disabled = true;
+  try {
+    const st = await ask("\x1b!?\r\n", 1, 1000);
+    if (st.length && st[0] !== 0 && STATUS[st[0]]) { msg(STATUS[st[0]], true); return; }
+    const bytes = job();
+    msg("Printing…");
+    await link.write(bytes, p => msg(`Printing… ${Math.round(p*100)}%`));
+    msg(S.copies > 1 ? `Printed ${S.copies}` : "Printed");
+    remember();
+  } catch (e) {
+    console.error(e); msg("Couldn't print: " + (e.message || e), true);
+    if (!link) return;
+  } finally { busy = false; $("btnPrint").disabled = false; }
+}
+
+async function connect() {
+  try {
+    if (navigator.bluetooth) await connectBLE();
+    else if (navigator.serial) await connectSerial();
+    else msg("This browser can't reach the printer. Use Chrome (or Bluefy on iPhone).", true);
+  } catch (e) {
+    if (e.name !== "NotFoundError") msg("Couldn't connect: " + (e.message || e), true);
+  }
+}
+
+// ---------- UI ----------
+function msg(t, bad) { $("msg").textContent = t; $("msg").classList.toggle("bad", !!bad); }
+function addSize(w, l) { SIZES.push([w,l]); const o = document.createElement("option"); o.value = `${w}x${l}`; o.textContent = `${w} × ${l} mm`; $("size").appendChild(o); }
+function remember() {
+  const t = S.text.trim(); if (!t || S.pic) return;
+  S.recent = [t, ...S.recent.filter(x => x !== t)].slice(0, 8); save("recent", S.recent); showRecent();
+}
+function showRecent() {
+  const r = $("recent"); r.innerHTML = "";
+  for (const t of S.recent) {
+    const b = document.createElement("button"); b.textContent = t.replace(/\n/g, " / "); b.title = "Use again";
+    b.onclick = () => { S.text = t; $("text").value = t; save("text", t); render(); };
+    r.appendChild(b);
+  }
+}
+function chips() {
+  const f = $("fonts"); f.innerHTML = "";
+  FONTS.forEach(([n], i) => {
+    const b = document.createElement("button"); b.className = "chip" + (i === S.font ? " sel" : ""); b.textContent = n;
+    b.style.font = FONTS[i][1].replace("{s}", 15);
+    b.onclick = () => { S.font = i; save("font", i); chips(); render(); };
+    f.appendChild(b);
+  });
+  $("btnFrame").classList.toggle("sel", S.frame);
+  $("btnInvert").classList.toggle("sel", S.invert);
+  $("btnPicX").classList.toggle("hide", !S.pic);
+  $("btnPic").textContent = S.pic ? "Change picture" : "+ Picture";
+  $("cNum").textContent = S.copies + (S.copies === 1 ? " copy" : " copies");
+}
+
+for (const [w,l] of SIZES) { const o = document.createElement("option"); o.value = `${w}x${l}`; o.textContent = `${w} × ${l} mm`; $("size").appendChild(o); }
+if (!SIZES.some(([w,l]) => `${w}x${l}` === S.size)) S.size = "14x40";
+$("size").value = S.size; $("dens").value = S.dens; $("flip").value = S.flip; $("text").value = S.text;
+
+$("text").oninput = e => { S.text = e.target.value; save("text", S.text); render(); };
+$("size").onchange = e => { S.size = e.target.value; S.gap = 5; save("size", S.size); render(); };
+$("dens").oninput = e => { S.dens = +e.target.value; save("dens", S.dens); };
+$("flip").onchange = e => { S.flip = +e.target.value; save("flip", S.flip); };
+$("btnFrame").onclick = () => { S.frame = !S.frame; save("frame", S.frame); chips(); render(); };
+$("btnInvert").onclick = () => { S.invert = !S.invert; save("invert", S.invert); chips(); render(); };
+$("btnPic").onclick = () => $("file").click();
+$("btnPicX").onclick = () => { S.pic = null; chips(); render(); };
+$("file").onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  const img = new Image(); img.onload = () => { S.pic = img; chips(); render(); }; img.src = URL.createObjectURL(f);
+  e.target.value = "";
+};
+$("cMinus").onclick = () => { S.copies = Math.max(1, S.copies - 1); chips(); };
+$("cPlus").onclick = () => { S.copies = Math.min(50, S.copies + 1); chips(); };
+$("btnPrint").onclick = doPrint;
+$("btnConnect").onclick = async () => { if (link) { await link.close(); setLink(null); } else connect(); };
+if (navigator.serial) $("serialHint").classList.remove("hide");
+$("btnSerial").onclick = async e => {
+  e.preventDefault();
+  try { if (link) { await link.close(); setLink(null); } await connectSerial(); }
+  catch (err) { if (err.name !== "NotFoundError") msg("Couldn't connect: " + (err.message || err), true); }
+};
+document.addEventListener("keydown", e => { if ((e.ctrlKey || e.metaKey) && e.key === "p") { e.preventDefault(); doPrint(); } });
+addEventListener("resize", () => BIN && draw());
+
+chips(); showRecent();
+(document.fonts?.ready || Promise.resolve()).then(render);
+render();
+</script>
+</body>
+</html>
