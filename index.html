@@ -266,9 +266,25 @@ let STEP = "", DIAG = "";
 
 async function connectBLE(all) {
   STEP = "picking the printer";
-  const dev = await navigator.bluetooth.requestDevice(all
-    ? { acceptAllDevices: true, optionalServices: CANDIDATES }
-    : { filters: [{ namePrefix: "P2" }, { namePrefix: "Nelko" }, { services: [SVC] }], optionalServices: CANDIDATES });
+  // Some browsers (Bluefy) reject some of these options, so fall back to simpler ones.
+  const full = CANDIDATES.map(u16), p21 = [u16(SVC)];
+  const tries = [
+    { filters: [{ namePrefix: "P2" }, { namePrefix: "Nelko" }, { services: p21 }], optionalServices: full },
+    { filters: [{ namePrefix: "P2" }], optionalServices: p21 },
+    { acceptAllDevices: true, optionalServices: full },
+    { acceptAllDevices: true, optionalServices: p21 },
+    { acceptAllDevices: true },
+  ].slice(all ? 2 : 0);
+  let dev = null, errs = [];
+  for (const o of tries) {
+    try { dev = await navigator.bluetooth.requestDevice(o); break; }
+    catch (e) {
+      if (e.name === "NotFoundError" && /cancel/i.test(e.message || "")) throw e;   // user closed the list
+      errs.push(e.name === "NotFoundError" ? "none found" : (e.message || e.name || String(e)));
+      if (e.name === "NotFoundError") throw e;
+    }
+  }
+  if (!dev) throw new Error(errs.join(" / "));
 
   STEP = "connecting";
   let srv = null, err = null;
