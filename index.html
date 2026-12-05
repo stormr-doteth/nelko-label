@@ -84,6 +84,7 @@
     <button id="cPlus" aria-label="More">+</button>
   </div>
   <div id="msg"></div>
+  <div style="text-align:center"><button class="chip hide" id="btnAll">Printer not in the list? Show everything</button></div>
 
   <div class="recent" id="recent"></div>
 
@@ -257,11 +258,10 @@ async function ask(cmd, n, ms = 1500) {   // send a query, wait for n bytes (or 
   return Uint8Array.from(rxBuf);
 }
 
-async function connectBLE() {
-  const dev = await navigator.bluetooth.requestDevice({
-    filters: [{ namePrefix: "P2" }, { namePrefix: "Nelko" }, { services: [SVC] }],
-    optionalServices: [SVC],
-  });
+async function connectBLE(all) {
+  const dev = await navigator.bluetooth.requestDevice(all
+    ? { acceptAllDevices: true, optionalServices: [SVC] }
+    : { filters: [{ namePrefix: "P2" }, { namePrefix: "Nelko" }, { services: [SVC] }], optionalServices: [SVC] });
   const srv = await dev.gatt.connect();
   const svc = await srv.getPrimaryService(SVC);
   const tx = await svc.getCharacteristic(TX);
@@ -365,13 +365,18 @@ async function doPrint() {
   } finally { busy = false; $("btnPrint").disabled = false; }
 }
 
-async function connect() {
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+async function connect(all) {
   try {
-    if (navigator.bluetooth) await connectBLE();
+    if (navigator.bluetooth) {
+      if (!(await navigator.bluetooth.getAvailability?.() ?? true)) { msg("Turn Bluetooth on", true); return; }
+      await connectBLE(all);
+    }
     else if (navigator.serial) await connectSerial();
-    else msg("This browser can't reach the printer. Use Chrome (or Bluefy on iPhone).", true);
+    else msg(IOS ? "iPhone Safari can't use Bluetooth. Open this page in the free Bluefy app." : "This browser can't use Bluetooth. Open this page in Chrome.", true);
   } catch (e) {
-    if (e.name !== "NotFoundError") msg("Couldn't connect: " + (e.message || e), true);
+    if (e.name === "NotFoundError") { if (!all) $("btnAll").classList.remove("hide"); }
+    else msg("Couldn't connect: " + (e.message || e) + ". Turn the printer off and on, close the Nelko app, try again.", true);
   }
 }
 
@@ -425,6 +430,7 @@ $("file").onchange = e => {
 $("cMinus").onclick = () => { S.copies = Math.max(1, S.copies - 1); chips(); };
 $("cPlus").onclick = () => { S.copies = Math.min(50, S.copies + 1); chips(); };
 $("btnPrint").onclick = doPrint;
+$("btnAll").onclick = () => { $("btnAll").classList.add("hide"); connect(true); };
 $("btnConnect").onclick = async () => { if (link) { await link.close(); setLink(null); } else connect(); };
 if (navigator.serial) $("serialHint").classList.remove("hide");
 $("btnSerial").onclick = async e => {
