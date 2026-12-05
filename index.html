@@ -258,20 +258,56 @@ async function ask(cmd, n, ms = 1500) {   // send a query, wait for n bytes (or 
   return Uint8Array.from(rxBuf);
 }
 
+// services label printers commonly use; ff00 is the P21's, the rest are fallbacks for other firmware
+const CANDIDATES = [SVC, 0xae30, 0xaf30, 0xffe0, 0xff10, 0xfee7, 0x18f0,
+  "e7810a71-73ae-499d-8c15-faa9aef0c3f2", "49535343-fe7d-4ae5-8fa9-9fafd205e455"];
+const u16 = n => typeof n === "number" ? "0000" + n.toString(16).padStart(4, "0") + "-0000-1000-8000-00805f9b34fb" : n.toLowerCase();
+let STEP = "", DIAG = "";
+
 async function connectBLE(all) {
+  STEP = "picking the printer";
   const dev = await navigator.bluetooth.requestDevice(all
-    ? { acceptAllDevices: true, optionalServices: [SVC] }
-    : { filters: [{ namePrefix: "P2" }, { namePrefix: "Nelko" }, { services: [SVC] }], optionalServices: [SVC] });
-  const srv = await dev.gatt.connect();
-  const svc = await srv.getPrimaryService(SVC);
-  const tx = await svc.getCharacteristic(TX);
+    ? { acceptAllDevices: true, optionalServices: CANDIDATES }
+    : { filters: [{ namePrefix: "P2" }, { namePrefix: "Nelko" }, { services: [SVC] }], optionalServices: CANDIDATES });
+
+  STEP = "connecting";
+  let srv = null, err = null;
+  for (let i = 0; i < 3 && !srv; i++) {
+    try { srv = await dev.gatt.connect(); } catch (e) { err = e; await sleep(800); }
+  }
+  if (!srv) throw err;
+
+  STEP = "finding the print channel";
+  let svcs = [];
+  try { svcs = await srv.getPrimaryServices(); } catch {}
+  if (!svcs.length) for (const c of CANDIDATES) { try { svcs.push(await srv.getPrimaryService(c)); } catch {} }
+  const want = new Set(CANDIDATES.map(u16));
+  svcs.sort((a, b) => (b.uuid === u16(SVC)) - (a.uuid === u16(SVC)) || want.has(b.uuid) - want.has(a.uuid));
+  DIAG = svcs.map(s => s.uuid.replace(/^0000(\w{4})-0000-1000-8000-00805f9b34fb$/, "$1")).join(", ") || "none";
+
+  let tx = null, rx = null;
+  for (const s of svcs) {
+    let chars = [];
+    try { chars = await s.getCharacteristics(); } catch { continue; }
+    const known = s.uuid === u16(SVC);
+    const pick = (uuid, test) => (known && chars.find(c => c.uuid === u16(uuid))) || chars.find(test);
+    const t = pick(TX, c => c.properties.writeWithoutResponse) || chars.find(c => c.properties.write);
+    if (!t) continue;
+    tx = t; rx = pick(RX, c => c.properties.notify);
+    break;
+  }
+  if (!tx) { dev.gatt.disconnect(); throw new Error(`no print channel (services: ${DIAG})`); }
+
+  STEP = "listening";
   try {
-    const rx = await svc.getCharacteristic(RX);
-    rx.addEventListener("characteristicvaluechanged", e => onRx(new Uint8Array(e.target.value.buffer)));
-    await rx.startNotifications();
+    if (rx) {
+      rx.addEventListener("characteristicvaluechanged", e => onRx(new Uint8Array(e.target.value.buffer, e.target.value.byteOffset, e.target.value.byteLength)));
+      await rx.startNotifications();
+    }
   } catch (e) { console.warn("no notify", e); }
   dev.addEventListener("gattserverdisconnected", () => setLink(null));
-  const wr = tx.writeValueWithoutResponse ? v => tx.writeValueWithoutResponse(v) : v => tx.writeValue(v);
+  const noResp = tx.properties.writeWithoutResponse && tx.writeValueWithoutResponse;
+  const wr = noResp ? v => tx.writeValueWithoutResponse(v) : v => tx.writeValue(v);
   setLink({
     name: dev.name || "Printer",
     close: () => dev.gatt.disconnect(),
@@ -312,6 +348,7 @@ function setLink(l) {
   $("conn").classList.toggle("on", !!l);
   $("btnConnect").textContent = l ? "Disconnect" : "Connect";
   $("info").textContent = l ? l.name : "Not connected";
+  if (l && DIAG) l.name += ` (${DIAG})`;
   if (l) hello(); else msg("");
 }
 
@@ -367,6 +404,7 @@ async function doPrint() {
 
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 async function connect(all) {
+  STEP = ""; DIAG = "";
   try {
     if (navigator.bluetooth) {
       if (!(await navigator.bluetooth.getAvailability?.() ?? true)) { msg("Turn Bluetooth on", true); return; }
@@ -376,7 +414,10 @@ async function connect(all) {
     else msg(IOS ? "iPhone Safari can't use Bluetooth. Open this page in the free Bluefy app." : "This browser can't use Bluetooth. Open this page in Chrome.", true);
   } catch (e) {
     if (e.name === "NotFoundError") { if (!all) $("btnAll").classList.remove("hide"); }
-    else msg("Couldn't connect: " + (e.message || e) + ". Turn the printer off and on, close the Nelko app, try again.", true);
+    else {
+      console.error(e);
+      msg(`Couldn't connect while ${STEP || "connecting"}: ${e.message || e.name || e}` + (DIAG ? ` [${DIAG}]` : ""), true);
+    }
   }
 }
 
