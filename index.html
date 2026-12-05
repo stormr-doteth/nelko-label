@@ -105,6 +105,7 @@
       <span id="serialHint" class="hide"><br><a href="#" id="btnSerial">Connect through a COM port instead</a> (if Bluetooth can't find it).</span>
     </div>
   </details>
+  <div class="hint" style="text-align:center">v4</div>
 </main>
 
 <script>
@@ -432,6 +433,7 @@ async function connect(all) {
     if (e.name === "NotFoundError") { if (!all) $("btnAll").classList.remove("hide"); }
     else {
       console.error(e);
+      if (/(^|\D)2(\D|$)/.test(String(e.message || e)) && IOS) { msg("Bluefy isn't allowed to use Bluetooth. iPhone Settings → Privacy & Security → Bluetooth → turn on Bluefy, then reopen Bluefy.", true); return; }
       msg(`Couldn't connect while ${STEP || "connecting"}: ${e.message || e.name || e}` + (DIAG ? ` [${DIAG}]` : ""), true);
     }
   }
